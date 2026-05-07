@@ -1,0 +1,19 @@
+# Raw datasets are kept locally and are not committed to GitHub.
+# One raw file is over GitHub's 100 MB file limit, and the generated
+# Step 3 outputs are enough to reproduce the submitted preparation work.
+Dataset 1*/
+Dataset 2*/
+Dataset 3*/
+Dataset 4*/
+Dataset 5*/
+Dataset 6*/
+Dataset 7*/
+
+# Local Python/cache files
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
