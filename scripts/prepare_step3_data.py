@@ -10,6 +10,7 @@ CLEAN_DIR = OUTPUT_DIR / "cleaned"
 FEATURE_DIR = OUTPUT_DIR / "features"
 
 ASSUMED_KWH_PER_TRIP = 7.0
+EARTH_RADIUS_KM = 6371.0
 
 
 def find_dataset_dir(number: int) -> Path:
@@ -50,6 +51,11 @@ def parse_hour(series: pd.Series) -> pd.Series:
     return parsed.dt.floor("h")
 
 
+def parse_datetime(series: pd.Series) -> pd.Series:
+    parsed = pd.to_datetime(series, errors="coerce", utc=True)
+    return parsed.dt.tz_localize(None)
+
+
 def split_geo_point(value):
     if pd.isna(value):
         return pd.Series({"latitude": np.nan, "longitude": np.nan})
@@ -60,6 +66,24 @@ def split_geo_point(value):
         {"latitude": pd.to_numeric(parts[0], errors="coerce"),
          "longitude": pd.to_numeric(parts[1], errors="coerce")}
     )
+
+
+def first_existing_column(df: pd.DataFrame, candidates: list[str]):
+    for col in candidates:
+        if col in df.columns:
+            return col
+    return None
+
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    lat1 = np.radians(lat1)
+    lon1 = np.radians(lon1)
+    lat2 = np.radians(lat2)
+    lon2 = np.radians(lon2)
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    a = np.sin(dlat / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin(dlon / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * np.arcsin(np.sqrt(a))
 
 
 def save_csv(df: pd.DataFrame, path: Path) -> None:
@@ -114,6 +138,55 @@ def load_and_clean_dataset_2():
     hubs["total_capacity"] = hubs[capacity_cols].sum(axis=1) if capacity_cols else np.nan
     save_csv(hubs, CLEAN_DIR / "dataset2_shared_mobility_hubs_clean.csv")
     return path, hubs
+
+
+def load_and_clean_dataset_3():
+    d3 = find_dataset_dir(3)
+    path = d3 / "oplaadpalen.csv"
+    charging = read_csv_auto(path)
+
+    id_col = first_existing_column(charging, ["geovisia_id", "id", "objectid"])
+    numeric_id_col = first_existing_column(charging, ["id", "objectid"])
+    operator_col = first_existing_column(charging, ["aanbieder", "operator", "provider"])
+    connector_col = first_existing_column(charging, ["aansluitingen", "connectors", "connector_count"])
+    address_col = first_existing_column(charging, ["adres", "address"])
+    status_col = first_existing_column(charging, ["status", "availability_status"])
+    parking_type_col = first_existing_column(charging, ["type_parkeerplaats", "parking_type"])
+    placement_col = first_existing_column(charging, ["datumplaatsing", "placement_date"])
+
+    if "geo_point_2d" in charging.columns:
+        charging = pd.concat([charging, charging["geo_point_2d"].apply(split_geo_point)], axis=1)
+
+    cleaned = pd.DataFrame()
+    cleaned["charging_point_id"] = (
+        charging[id_col].astype(str).str.strip()
+        if id_col
+        else [f"CP_{i:04d}" for i in range(1, len(charging) + 1)]
+    )
+    cleaned["source_numeric_id"] = to_number(charging[numeric_id_col]) if numeric_id_col else np.nan
+    cleaned["status"] = charging[status_col].astype(str).str.strip() if status_col else np.nan
+    cleaned["operator"] = charging[operator_col].astype(str).str.strip() if operator_col else np.nan
+    cleaned["connector_count"] = (
+        to_number(charging[connector_col]).clip(lower=0) if connector_col else np.nan
+    )
+    cleaned["address"] = charging[address_col].astype(str).str.strip() if address_col else np.nan
+    cleaned["parking_space_type"] = (
+        charging[parking_type_col].astype(str).str.strip() if parking_type_col else np.nan
+    )
+    cleaned["placement_date"] = (
+        parse_datetime(charging[placement_col]) if placement_col else pd.NaT
+    )
+    cleaned["latitude"] = to_number(charging["latitude"]) if "latitude" in charging.columns else np.nan
+    cleaned["longitude"] = to_number(charging["longitude"]) if "longitude" in charging.columns else np.nan
+
+    for optional_col in ["linkerparkeervak", "rechterparkeervak"]:
+        if optional_col in charging.columns:
+            cleaned[optional_col] = charging[optional_col].astype(str).str.strip()
+
+    cleaned = cleaned.drop_duplicates(subset=["charging_point_id"]).copy()
+    cleaned = cleaned.sort_values("charging_point_id")
+    save_csv(cleaned, CLEAN_DIR / "dataset3_existing_ev_charging_points_clean.csv")
+    return path, cleaned
 
 
 def load_and_clean_dataset_5():
@@ -176,7 +249,7 @@ def load_and_clean_dataset_7():
     return path, prices
 
 
-def create_features(od_long, hubs, zonal_load, prices):
+def create_features(od_long, hubs, charging_points, zonal_load, prices):
     city_hourly_load = (
         zonal_load.groupby("timestamp_hour", as_index=False)
         .agg(city_electricity_demand_kwh=("demand_kwh", "sum"))
@@ -209,6 +282,24 @@ def create_features(od_long, hubs, zonal_load, prices):
         "charging sessions, vehicle occupancy, or occupied-time observations."
     )
     save_csv(station_util, FEATURE_DIR / "station_utilization.csv")
+
+    charging_locations_cols = [
+        "charging_point_id",
+        "status",
+        "operator",
+        "connector_count",
+        "address",
+        "parking_space_type",
+        "latitude",
+        "longitude",
+    ]
+    charging_locations = charging_points[
+        [col for col in charging_locations_cols if col in charging_points.columns]
+    ].copy()
+    save_csv(charging_locations, FEATURE_DIR / "charging_point_locations.csv")
+
+    hub_charging_accessibility = create_hub_charging_accessibility(hubs, charging_points)
+    save_csv(hub_charging_accessibility, FEATURE_DIR / "hub_charging_accessibility.csv")
 
     origin = od_long.groupby("origin_district", as_index=False).agg(
         trip_productions=("trip_count", "sum")
@@ -287,6 +378,8 @@ def create_features(od_long, hubs, zonal_load, prices):
     return {
         "hourly_charging": hourly_charging,
         "station_util": station_util,
+        "charging_locations": charging_locations,
+        "hub_charging_accessibility": hub_charging_accessibility,
         "zone_demand": zone_demand,
         "solar_surplus": solar_surplus,
         "price_signal": price_signal,
@@ -294,9 +387,47 @@ def create_features(od_long, hubs, zonal_load, prices):
     }
 
 
+def create_hub_charging_accessibility(hubs, charging_points):
+    required_hub_cols = {"latitude", "longitude", "station_id", "naam"}
+    required_cp_cols = {"latitude", "longitude", "charging_point_id"}
+    if not required_hub_cols.issubset(hubs.columns) or not required_cp_cols.issubset(charging_points.columns):
+        return pd.DataFrame(
+            {
+                "station_id": hubs.get("station_id", pd.Series(dtype=object)),
+                "calculation_status": "Not calculable: hub or charging point coordinates are missing.",
+            }
+        )
+
+    valid_hubs = hubs.dropna(subset=["latitude", "longitude"]).copy()
+    valid_points = charging_points.dropna(subset=["latitude", "longitude"]).copy()
+    records = []
+    cp_lat = valid_points["latitude"].to_numpy()
+    cp_lon = valid_points["longitude"].to_numpy()
+    cp_ids = valid_points["charging_point_id"].to_numpy()
+
+    for _, hub in valid_hubs.iterrows():
+        distances = haversine_km(hub["latitude"], hub["longitude"], cp_lat, cp_lon)
+        nearest_idx = int(np.argmin(distances)) if len(distances) else None
+        records.append(
+            {
+                "station_id": hub["station_id"],
+                "station_name": hub.get("naam", ""),
+                "hub_latitude": hub["latitude"],
+                "hub_longitude": hub["longitude"],
+                "nearest_charging_point_id": cp_ids[nearest_idx] if nearest_idx is not None else np.nan,
+                "nearest_charging_point_distance_km": distances[nearest_idx] if nearest_idx is not None else np.nan,
+                "charging_points_within_500m": int((distances <= 0.5).sum()) if len(distances) else 0,
+                "charging_points_within_1km": int((distances <= 1.0).sum()) if len(distances) else 0,
+                "charging_points_within_2km": int((distances <= 2.0).sum()) if len(distances) else 0,
+            }
+        )
+
+    return pd.DataFrame(records)
+
+
 def selected_file_listing():
     lines = []
-    for number in [1, 2, 5, 6, 7]:
+    for number in [1, 2, 3, 5, 6, 7]:
         folder = find_dataset_dir(number)
         lines.append(f"## Dataset {number} Files Found")
         for path in sorted(folder.rglob("*")):
@@ -310,7 +441,7 @@ def write_inventory(inventory_items):
     lines = [
         "# Step 3 Data Inventory",
         "",
-        "Only datasets 1, 2, 5, 6, and 7 were selected for preparation.",
+        "Datasets 1, 2, 3, 5, 6, and 7 were selected for preparation.",
         "",
     ]
     lines.extend(selected_file_listing())
@@ -345,9 +476,9 @@ def write_report(features):
         "# Step 3 Preparation Report",
         "",
         "## Selected datasets",
-        "Datasets selected: 1, 2, 5, 6, and 7.",
+        "Datasets selected: 1, 2, 3, 5, 6, and 7.",
         "",
-        "These datasets support the scheduler concept by combining mobility demand, shared mobility hub locations, grid congestion constraints, electricity load, and Dutch hourly electricity prices.",
+        "These datasets support a proxy-based charging decision environment by combining mobility demand, shared mobility hub locations, existing EV charging infrastructure, grid congestion constraints, electricity load, and Dutch hourly electricity prices.",
         "",
         "## Cleaning performed",
         "- Standardized column names to lower snake case.",
@@ -355,6 +486,8 @@ def write_report(features):
         "- Converted numeric fields with decimal commas to numeric values.",
         "- Clipped impossible negative demand, capacity, and trip-count values to zero.",
         "- Extracted hub latitude and longitude from `geo_point_2d`.",
+        "- Extracted existing EV charging point latitude and longitude from `geo_point_2d`.",
+        "- Standardized charging point IDs, operator, status, address, connector count, and parking-space type where available.",
         "- Kept raw files untouched and wrote all prepared files under `outputs/step3_preparation/`.",
         "",
         "## Unit standardization",
@@ -366,11 +499,13 @@ def write_report(features):
         "Hourly resolution was used for the load, price, estimated charging-load proxy, and modelling-ready table.",
         "",
         "## Spatial alignment",
-        "Hub coordinates were standardized to latitude/longitude. OD demand uses Eindhoven district IDs. Electricity load uses zone IDs. No reliable district-to-zone or hub-to-district mapping file is present in the selected datasets, so spatial joins were not forced.",
+        "Hub and existing charging point coordinates were standardized to latitude/longitude. OD demand uses Eindhoven district IDs. Electricity load uses zone IDs. No reliable district-to-zone mapping file is present in the selected datasets, so district-to-zone spatial joins were not forced.",
         "",
         "## Features created",
         "- `hourly_charging_load.csv`: estimated hourly charging demand proxy based on OD trip demand allocated over the observed hourly electricity load profile.",
         "- `station_utilization.csv`: hub capacity/location table with utilization marked unavailable because selected datasets contain no sessions or occupied-time data.",
+        "- `charging_point_locations.csv`: cleaned existing EV charging point locations and key attributes.",
+        "- `hub_charging_accessibility.csv`: nearest charging point distance and counts of charging points within 500 m, 1 km, and 2 km of each shared mobility hub.",
         "- `zone_demand.csv`: trip productions, attractions, and total demand per district from the OD matrix.",
         "- `solar_surplus.csv`: created with missing solar fields and a status column because no solar generation data exists in the selected datasets.",
         "- `hourly_price_signal.csv`: Dutch hourly electricity price and low-price-window flag.",
@@ -379,12 +514,15 @@ def write_report(features):
         "## Assumptions",
         f"- Estimated charging load uses {ASSUMED_KWH_PER_TRIP} kWh per OD trip and distributes total trip energy over the hourly city electricity load profile.",
         "- Dutch hourly price data was used because the project geography is Eindhoven / Netherlands.",
-        "- The selected datasets do not include actual EV charging sessions, charger occupancy, vehicle state of charge, fleet size, or solar generation.",
+        "- Dataset 3 charging point `aansluitingen` is treated as connector count, not charger power.",
+        "- Dataset 4 is not used because Dataset 5 already provides grid congestion and constraint information; Dataset 4 can be treated as a future extension if detailed grid asset geometry is needed.",
+        "- The selected datasets do not include actual EV charging sessions, charger occupancy, vehicle state of charge, vehicle IDs, fleet size, or solar generation.",
         "",
         "## Problems or missing columns",
         "- Actual charging load cannot be observed from selected datasets.",
         "- Station utilization cannot be calculated as a real utilization rate without session, occupancy, or vehicle dwell-time data.",
         "- Solar surplus cannot be calculated without solar generation.",
+        "- Dataset 3 provides charging point locations and connector counts, but no real-time charger occupation, session history, or charger power ratings.",
         "- Dataset 5 congestion files are useful constraints but do not directly map to the Eindhoven hub coordinates without an additional postcode/grid-area spatial join.",
         "",
         "## Generated files",
@@ -400,10 +538,11 @@ def main():
 
     d1_path, od, od_long = load_and_clean_dataset_1()
     d2_path, hubs = load_and_clean_dataset_2()
+    d3_path, charging_points = load_and_clean_dataset_3()
     d5 = load_and_clean_dataset_5()
     d6_load_path, zonal_load, d6_dist_path, districts = load_and_clean_dataset_6()
     d7_path, prices = load_and_clean_dataset_7()
-    features = create_features(od_long, hubs, zonal_load, prices)
+    features = create_features(od_long, hubs, charging_points, zonal_load, prices)
 
     d5_rows = sum(len(df) for _, df in d5.values())
     d5_columns = sorted({col for _, df in d5.values() for col in df.columns})
@@ -428,6 +567,16 @@ def main():
             "Point locations and capacities for shared mobility hubs.",
             "Provides candidate station/hub locations and available capacity for placing or managing shared EV charging.",
             "No charger counts, plug power, real occupancy, or session history.",
+        ),
+        (
+            "Dataset 3 - Existing EV Charging Points",
+            d3_path.relative_to(ROOT).as_posix(),
+            len(charging_points),
+            len(charging_points.columns),
+            list(charging_points.columns),
+            "Existing EV charging point locations in Eindhoven, including status, operator, connector count, address, and coordinates where available.",
+            "Shows where fleet vehicles can realistically charge and supports hub-to-charger accessibility analysis.",
+            "Does not include real-time occupation, charging sessions, vehicle availability, or charger power ratings.",
         ),
         (
             "Dataset 5 - Grid Congestion & Constraints",

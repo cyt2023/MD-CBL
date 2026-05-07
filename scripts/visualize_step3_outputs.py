@@ -82,6 +82,68 @@ def plot_hub_locations() -> None:
     save_plot(VIS_DIR / "shared_mobility_hub_locations.png")
 
 
+def plot_charging_point_locations() -> None:
+    charging = pd.read_csv(FEATURE_DIR / "charging_point_locations.csv")
+    charging = charging.dropna(subset=["latitude", "longitude"])
+    sizes = charging["connector_count"].fillna(1).clip(lower=1) * 14
+    plt.figure(figsize=(7, 7))
+    plt.scatter(
+        charging["longitude"],
+        charging["latitude"],
+        s=sizes,
+        alpha=0.55,
+        color="#ea580c",
+        edgecolors="none",
+    )
+    plt.title("Existing EV Charging Point Locations")
+    plt.xlabel("Longitude")
+    plt.ylabel("Latitude")
+    plt.grid(alpha=0.25)
+    save_plot(VIS_DIR / "existing_ev_charging_point_locations.png")
+
+
+def plot_hub_vs_charging_points() -> None:
+    hubs = pd.read_csv(CLEAN_DIR / "dataset2_shared_mobility_hubs_clean.csv")
+    charging = pd.read_csv(FEATURE_DIR / "charging_point_locations.csv")
+    hubs = hubs.dropna(subset=["latitude", "longitude"])
+    charging = charging.dropna(subset=["latitude", "longitude"])
+    plt.figure(figsize=(7, 7))
+    plt.scatter(
+        charging["longitude"],
+        charging["latitude"],
+        s=18,
+        alpha=0.35,
+        color="#ea580c",
+        label="EV charging point",
+    )
+    plt.scatter(
+        hubs["longitude"],
+        hubs["latitude"],
+        s=55,
+        alpha=0.85,
+        color="#2563eb",
+        label="Shared mobility hub",
+    )
+    plt.title("Shared Mobility Hubs vs Existing EV Charging Points")
+    plt.xlabel("Longitude")
+    plt.ylabel("Latitude")
+    plt.legend()
+    plt.grid(alpha=0.25)
+    save_plot(VIS_DIR / "hub_vs_charging_points_map.png")
+
+
+def plot_connector_count_distribution() -> None:
+    charging = pd.read_csv(FEATURE_DIR / "charging_point_locations.csv")
+    connector_count = charging["connector_count"].dropna()
+    plt.figure(figsize=(8, 4.5))
+    plt.hist(connector_count, bins=range(1, int(connector_count.max()) + 3), color="#ea580c", edgecolor="white")
+    plt.title("Charging Point Connector Count Distribution")
+    plt.xlabel("Connector count")
+    plt.ylabel("Number of charging points")
+    plt.grid(axis="y", alpha=0.25)
+    save_plot(VIS_DIR / "charging_connector_count_distribution.png")
+
+
 def plot_station_capacity() -> None:
     hubs = pd.read_csv(CLEAN_DIR / "dataset2_shared_mobility_hubs_clean.csv")
     plt.figure(figsize=(8, 4.5))
@@ -120,6 +182,9 @@ def main() -> None:
     plot_zone_demand()
     plot_price_signal()
     plot_hub_locations()
+    plot_charging_point_locations()
+    plot_hub_vs_charging_points()
+    plot_connector_count_distribution()
     plot_station_capacity()
     plot_model_ready_zone_load()
 

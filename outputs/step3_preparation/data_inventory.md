@@ -1,6 +1,6 @@
 # Step 3 Data Inventory
 
-Only datasets 1, 2, 5, 6, and 7 were selected for preparation.
+Datasets 1, 2, 3, 5, 6, and 7 were selected for preparation.
 
 ## Dataset 1 Files Found
 - `Dataset 1 – Mobility Demand (Origin–Destination)/eindhoven_od_matrix.csv`
@@ -23,6 +23,17 @@ Only datasets 1, 2, 5, 6, and 7 were selected for preparation.
 - `Dataset 2 – Shared Mobility Hubs/Locaties Deelmobiliteit Hubs (punt)/locaties-deelmobiliteit-hubs-punt.kml`
 - `Dataset 2 – Shared Mobility Hubs/Locaties Deelmobiliteit Hubs (punt)/locaties-deelmobiliteit-hubs-punt.parquet`
 - `Dataset 2 – Shared Mobility Hubs/Locaties Deelmobiliteit Hubs (punt)/locaties-deelmobiliteit-hubs-punt.zip`
+
+## Dataset 3 Files Found
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.csv`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.fgb`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.geojson`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.gpx`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.json`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.kml`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.parquet`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.xlsx`
+- `Dataset 3 – Existing EV Charging Points/oplaadpalen.zip`
 
 ## Dataset 5 Files Found
 - `Dataset 5 – Grid Congestion & Constraints/congestie_pc6.csv`
@@ -89,6 +100,14 @@ Only datasets 1, 2, 5, 6, and 7 were selected for preparation.
 - Represents: Point locations and capacities for shared mobility hubs.
 - Usefulness for scheduler: Provides candidate station/hub locations and available capacity for placing or managing shared EV charging.
 - Obvious limitations: No charger counts, plug power, real occupancy, or session history.
+
+## Dataset 3 - Existing EV Charging Points
+- File name: `Dataset 3 – Existing EV Charging Points/oplaadpalen.csv`
+- Rows and columns: 953 rows x 12 columns
+- Main columns: charging_point_id, source_numeric_id, status, operator, connector_count, address, parking_space_type, placement_date, latitude, longitude, linkerparkeervak, rechterparkeervak
+- Represents: Existing EV charging point locations in Eindhoven, including status, operator, connector count, address, and coordinates where available.
+- Usefulness for scheduler: Shows where fleet vehicles can realistically charge and supports hub-to-charger accessibility analysis.
+- Obvious limitations: Does not include real-time occupation, charging sessions, vehicle availability, or charger power ratings.
 
 ## Dataset 5 - Grid Congestion & Constraints
 - File name: `congestie_pc6.csv; projecten.csv; tennetcongestie.csv; tennetgebieden.csv; voedingsgebieden.csv`

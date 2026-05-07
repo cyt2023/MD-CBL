@@ -12,21 +12,24 @@ The future scheduler should help operators decide:
 - how long charging should last
 - how to maintain vehicle availability while reducing electricity cost and charger congestion
 
-This repository currently focuses on data preparation, feature creation, reporting, and visualization. It does not yet implement the final optimization scheduler.
+This repository currently focuses on data preparation, feature creation, reporting, and visualization. It supports a proxy-based charging decision environment using mobility demand, hub locations, existing charging infrastructure, electricity load, grid congestion, and electricity prices. It does not yet implement the final individual-vehicle optimization scheduler.
 
 ## Selected Datasets
 
-Only datasets 1, 2, 5, 6, and 7 are used in this project.
+Datasets 1, 2, 3, 5, 6, and 7 are used in this project.
 
 | Dataset | Source file or content | Role in the project |
 |---|---|---|
 | Dataset 1 | `eindhoven_od_matrix.csv` | Eindhoven origin-destination mobility demand matrix |
 | Dataset 2 | Shared Mobility Hubs | Shared mobility hub locations, capacities, and coordinates |
+| Dataset 3 | Existing EV Charging Points | Existing charging point locations, operators, connector counts, and status |
 | Dataset 5 | Grid Congestion & Constraints | Grid congestion and capacity constraint indicators |
 | Dataset 6 | Electricity Load (Demand) | Eindhoven hourly zonal electricity demand |
 | Dataset 7 | Electricity Prices | Netherlands hourly wholesale electricity prices |
 
-Datasets 3 and 4 are not used in the Step 3 preparation because the project scope was limited to datasets 1, 2, 5, 6, and 7.
+Dataset 3 was added because the scheduler needs charging-point locations, not only shared mobility hub locations. This helps evaluate whether hubs and high-demand areas have nearby charging infrastructure.
+
+Dataset 4 is still not used because Dataset 5 already provides grid congestion and constraint information. Dataset 4 can be treated as a future extension if detailed grid asset locations or capacity metadata are needed later.
 
 ## Repository Structure
 
@@ -73,13 +76,15 @@ The scripts use:
 
 The preparation script performs the following work:
 
-- loads datasets 1, 2, 5, 6, and 7
+- loads datasets 1, 2, 3, 5, 6, and 7
 - standardizes column names
 - parses timestamps to hourly resolution where available
 - converts decimal-comma numeric values to numeric columns
 - handles missing values
 - clips obvious impossible negative values
 - extracts latitude and longitude from hub location data
+- extracts latitude and longitude from existing EV charging point data
+- creates hub-to-charging-point accessibility indicators
 - converts electricity prices from `EUR/MWh` to `EUR/kWh`
 - converts MWh fields to kWh where useful
 - creates cleaned CSV files
@@ -100,6 +105,7 @@ outputs/step3_preparation/cleaned/
 | `dataset1_mobility_od_matrix_clean.csv` | Cleaned Eindhoven OD matrix |
 | `dataset1_mobility_od_long_clean.csv` | Long-format OD table with origin, destination, and trip count |
 | `dataset2_shared_mobility_hubs_clean.csv` | Cleaned shared mobility hub table with station ID, capacity, and coordinates |
+| `dataset3_existing_ev_charging_points_clean.csv` | Cleaned existing EV charging point table with ID, status, operator, connector count, address, and coordinates |
 | `dataset5_congestie_pc6_clean.csv` | Postcode-level grid congestion constraints |
 | `dataset5_projecten_clean.csv` | Grid project and expansion planning information |
 | `dataset5_tennetcongestie_clean.csv` | TenneT congestion area information |
@@ -121,6 +127,8 @@ outputs/step3_preparation/features/
 |---|---|
 | `hourly_charging_load.csv` | Estimated hourly charging-load proxy based on OD demand and the city hourly load profile |
 | `station_utilization.csv` | Hub capacity and location table with utilization marked unavailable because no charging-session or occupied-time data exists |
+| `charging_point_locations.csv` | Cleaned charging point coordinates and key attributes |
+| `hub_charging_accessibility.csv` | Nearest charging point distance and counts within 500 m, 1 km, and 2 km for each shared mobility hub |
 | `zone_demand.csv` | Trip productions, trip attractions, and total demand by district |
 | `solar_surplus.csv` | Solar surplus placeholder with a clear status column because no solar generation data exists in the selected datasets |
 | `hourly_price_signal.csv` | Hourly Netherlands electricity price and low-price-window flag |
@@ -159,6 +167,24 @@ This figure shows shared mobility hub coordinates. Point size is scaled by total
 
 ![Shared mobility hub locations](outputs/step3_preparation/visualizations/shared_mobility_hub_locations.png)
 
+### Existing EV Charging Point Locations
+
+This figure shows existing EV charging point coordinates. Point size is scaled by connector count where available.
+
+![Existing EV charging point locations](outputs/step3_preparation/visualizations/existing_ev_charging_point_locations.png)
+
+### Shared Mobility Hubs vs Existing Charging Points
+
+This figure overlays shared mobility hubs and existing EV charging points to show whether hubs are close to realistic charging infrastructure.
+
+![Shared mobility hubs vs existing charging points](outputs/step3_preparation/visualizations/hub_vs_charging_points_map.png)
+
+### Charging Connector Count Distribution
+
+This figure shows the distribution of connector counts for existing EV charging points.
+
+![Charging connector count distribution](outputs/step3_preparation/visualizations/charging_connector_count_distribution.png)
+
 ### Hub Capacity Distribution
 
 This figure shows the distribution of shared mobility hub capacities.
@@ -179,7 +205,6 @@ The selected datasets do not contain:
 - vehicle state of charge
 - vehicle IDs or fleet size
 - charger power ratings
-- plug counts
 - station occupied time
 - solar generation data
 
@@ -188,6 +213,7 @@ Because of these gaps:
 - `hourly_charging_load.csv` is an estimated proxy, not an observed EV charging load table
 - `station_utilization.csv` cannot contain a real utilization rate
 - `solar_surplus.csv` cannot contain real solar surplus values
+- Dataset 3 supports charging-point location and connector-count analysis, but not real-time charger occupation or individual charging decisions
 
 These limitations are documented explicitly instead of being filled with fabricated values.
 
